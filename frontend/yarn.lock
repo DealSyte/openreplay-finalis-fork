@@ -10642,7 +10642,7 @@ __metadata:
     react-i18next: "npm:^15.7.4"
     react-intersection-observer: "npm:^11.0.1"
     react-markdown: "npm:^10.1.0"
-    react-router: "npm:^7.18.2"
+    react-router: "npm:^7.18.5"
     react-select: "npm:^5.10.2"
     react-toastify: "npm:^11.1.0"
     react18-json-view: "npm:^0.2.10"
@@ -11753,9 +11753,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-router@npm:^7.18.2":
-  version: 7.18.2
-  resolution: "react-router@npm:7.18.2"
+"react-router@npm:^7.18.5":
+  version: 7.18.5
+  resolution: "react-router@npm:7.18.5"
   dependencies:
     cookie: "npm:^1.0.1"
     set-cookie-parser: "npm:^2.6.0"
@@ -11765,7 +11765,7 @@ __metadata:
   peerDependenciesMeta:
     react-dom:
       optional: true
-  checksum: 10c1/3ac6f1ad2546debc8f78f785742b7fd1dc35fedfe6672da1017fbeb9ea116cc080953de172d97bbd0d1035bb9cad90fa523d6e52979394c00e416a4116e1f839
+  checksum: 10c1/462d7387c02435879f4b87559818b0f8c90f50e20c8eed50bd069ccd6c2ee309174b1964149714ffb9622e7112ed73c10164ab0d90c48863ae9e73c3474a19dd
   languageName: node
   linkType: hard
 
