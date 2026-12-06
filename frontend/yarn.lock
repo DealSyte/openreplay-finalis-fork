@@ -6360,14 +6360,14 @@ __metadata:
   linkType: hard
 
 "dompurify@npm:^3.3.1":
-  version: 3.4.15
-  resolution: "dompurify@npm:3.4.15"
+  version: 3.5.1
+  resolution: "dompurify@npm:3.5.1"
   dependencies:
     "@types/trusted-types": "npm:^2.0.7"
   dependenciesMeta:
     "@types/trusted-types":
       optional: true
-  checksum: 10c1/7b594e93dd1072e00d81d6772a095a52363593228c3687451902e42ee11fdcb8caf829e6843ee8314bc65affae3a1a12583269d999798f4a7ca7324bece00293
+  checksum: 10c1/34707b8fc16e589a4455a818de89f69ff5584ffd9d592922e29526bbbf809aa23ce1c7fd7e8d16fee212e2ada770078d4b5377c7b472d5ed7ef8f0d010520cf8
   languageName: node
   linkType: hard
 
