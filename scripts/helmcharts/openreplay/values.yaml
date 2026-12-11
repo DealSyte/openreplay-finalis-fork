@@ -1,6 +1,9 @@
 migrationJob:
   podAnnotations:
     linkerd.io/inject: disabled
+  # Applied to every container of the databases-migrate Job (needed when the
+  # namespace has a ResourceQuota on requests/limits).
+  resources: {}
 
 # Safety guard: the openreplay-version ConfigMap template aborts helm at
 # render time if the cluster already has a newer version than Chart.AppVersion.
@@ -29,6 +32,8 @@ kafka: {}
 # Kept separate from kafka chart image so broker overrides (e.g. Redpanda)
 # don't break the migration job which needs kafka-topics.sh.
 kafkaMigration:
+  # Disable when an external system manages Kafka topics and retention.
+  enabled: true
   image:
     registry: ghcr.io/openreplay
     repository: kafka
@@ -70,7 +75,7 @@ ingress-nginx:
   enabled: true
   controller:
     image:
-      tag: 5.4-alpine
+      tag: 5.8-alpine
     enableSnippets: true
     # Keep k8s ingress compatible health check for LB
     healthStatus: true
