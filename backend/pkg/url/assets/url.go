@@ -89,10 +89,6 @@ func getCachePathWithKey(sessionID uint64, rawurl string) string {
 	return getCachePath(rawurl) + "." + getSessionKey(sessionID) // Be carefull with slashes
 }
 
-func GetCachePathForJS(rawurl string) string {
-	return getCachePath(rawurl)
-}
-
 func HashBody(body []byte) string {
 	return strconv.FormatUint(xxhash.Sum64(body), 16)
 }
@@ -132,4 +128,25 @@ func (r *Rewriter) RewriteURL(sessionID uint64, baseURL string, relativeURL stri
 		Scheme: r.assetsURL.Scheme,
 	}
 	return u.String()
+}
+
+// MatchesHost reports whether host matches pattern: "example.com" matches the
+// domain and its subdomains, ".example.com" / "*.example.com" only subdomains.
+func MatchesHost(host, pattern string) bool {
+	host, pattern = strings.ToLower(host), strings.ToLower(strings.TrimPrefix(pattern, "*"))
+	if strings.HasPrefix(pattern, ".") {
+		return strings.HasSuffix(host, pattern)
+	}
+	return host == pattern || strings.HasSuffix(host, "."+pattern)
+}
+
+// ParseHostList splits a comma-separated host list, dropping blanks.
+func ParseHostList(s string) []string {
+	var list []string
+	for _, h := range strings.Split(s, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			list = append(list, h)
+		}
+	}
+	return list
 }

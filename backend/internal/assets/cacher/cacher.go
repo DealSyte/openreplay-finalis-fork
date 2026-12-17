@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -35,6 +36,7 @@ const hostDeferDelay = 250 * time.Millisecond
 
 type cacher struct {
 	log            logger.Logger
+	denyHosts      []string                    // ASSETS_DENY_HOSTS: never fetched or resolved
 	timeoutMap     *timeoutMap                 // Concurrency implemented
 	objStorage     objectstorage.ObjectStorage // AWS Docs: "These clients are safe to use concurrently."
 	httpClient     *http.Client                // Docs: "Clients are safe for concurrent use by multiple goroutines."
@@ -54,6 +56,7 @@ type cacher struct {
 	resolver       *resolver.Resolver
 	gzipAssets     bool
 	allowPrivate   bool
+	privateAllow   privateAllowlist
 	httpTimeout    time.Duration
 	origins        originSet
 	proxy          func(*url.URL) (*url.URL, error)
@@ -115,6 +118,10 @@ func NewCacher(log logger.Logger, cfg *config.Config, store objectstorage.Object
 	if err != nil {
 		return nil, errors.Wrap(err, "ASSETS_ALLOWED_GLOBAL_ORIGINS")
 	}
+	privateAllow, err := parsePrivateAllowlist(cfg.AssetsPrivateAllow)
+	if err != nil {
+		return nil, errors.Wrap(err, "ASSETS_PRIVATE_ALLOWLIST")
+	}
 	proxyCfg := httpproxy.FromEnvironment()
 	proxyFn := proxyCfg.ProxyFunc()
 	var exempt map[string]struct{}
@@ -122,7 +129,9 @@ func NewCacher(log logger.Logger, cfg *config.Config, store objectstorage.Object
 		exempt = proxyAddrs(proxyCfg)
 	}
 
+	denyHosts := assets.ParseHostList(cfg.AssetsDenyHosts)
 	c := &cacher{
+		denyHosts:  denyHosts,
 		log:        log,
 		timeoutMap: newTimeoutMap(),
 		objStorage: store,
@@ -130,7 +139,7 @@ func NewCacher(log logger.Logger, cfg *config.Config, store objectstorage.Object
 			Transport: &http.Transport{
 				Proxy:               func(r *http.Request) (*url.URL, error) { return proxyFn(r.URL) },
 				TLSClientConfig:     tlsConfig,
-				DialContext:         guardedDialer(cfg.AssetsAllowPrivate, exempt),
+				DialContext:         guardedDialer(cfg.AssetsAllowPrivate, exempt, privateAllow),
 				TLSHandshakeTimeout: 5 * time.Second,
 				MaxConnsPerHost:     8,
 				MaxIdleConns:        100,
@@ -152,6 +161,7 @@ func NewCacher(log logger.Logger, cfg *config.Config, store objectstorage.Object
 		resolver:       urlResolver,
 		gzipAssets:     cfg.AssetsCompression == config.CompressionGzip,
 		allowPrivate:   cfg.AssetsAllowPrivate,
+		privateAllow:   privateAllow,
 		httpTimeout:    time.Duration(cfg.AssetsHTTPTimeout) * time.Second,
 		origins:        origins,
 		proxy:          proxyFn,
@@ -186,6 +196,12 @@ func (c *cacher) CacheFile(task *Task) {
 
 func (c *cacher) cacheURL(t *Task) {
 	ctx := context.WithValue(context.Background(), "sessionID", t.sessionID)
+
+	// Denied hosts are never contacted, not even resolved.
+	if isDenied(t.host, c.denyHosts) {
+		c.permanent(ctx, t, "denied_host", errDeniedHost)
+		return
+	}
 
 	// Per-host throttle: this is NOT a retry — the attempt counter is untouched.
 	if !c.hosts.tryAcquire(t.host) {
@@ -234,6 +250,10 @@ func (c *cacher) cacheURL(t *Task) {
 		return
 	}
 	res, err := c.httpClient.Do(req)
+	if errors.Is(err, errDeniedHost) {
+		c.permanent(ctx, t, "denied_host", err)
+		return
+	}
 	if err != nil {
 		var blocked *blockedAddrError
 		var origin *originNotAllowedError
@@ -266,7 +286,7 @@ func (c *cacher) cacheURL(t *Task) {
 	contentType, mediaType := resolveContentType(res.Header.Get("Content-Type"), ext)
 	contentEncoding := res.Header.Get("Content-Encoding")
 
-	if !isAllowedContentType(mediaType, ext, t.isJS) {
+	if !isAllowedContentType(mediaType, ext) {
 		c.permanent(ctx, t, "content_type", fmt.Errorf("content type %q is not cacheable", contentType))
 		return
 	}
@@ -294,7 +314,7 @@ func (c *cacher) cacheURL(t *Task) {
 
 	compression := objectstorage.NoCompression
 	encoding := "identity"
-	if shouldCompress(c.gzipAssets, contentType, contentEncoding, t.isJS) {
+	if shouldCompress(c.gzipAssets, contentType, contentEncoding) {
 		if gzipped, err := gzipBytes(uploadBody); err == nil {
 			uploadBody = gzipped
 			compression = objectstorage.Gzip
@@ -306,7 +326,7 @@ func (c *cacher) cacheURL(t *Task) {
 
 	start = time.Now()
 	puts := 1
-	if c.hashKeys && !t.isJS {
+	if c.hashKeys {
 		puts = 2
 		hash := assets.HashBody(data)
 		contentPath := assets.GetCachePathWithHash(t.requestURL, hash)
@@ -341,7 +361,6 @@ func (c *cacher) cacheURL(t *Task) {
 						sessionID:  t.sessionID,
 						depth:      t.depth - 1,
 						urlContext: t.urlContext + "\n  -> " + fullURL,
-						isJS:       false,
 					}, false)
 				}
 			}
@@ -369,6 +388,7 @@ func (c *cacher) retry(ctx context.Context, t *Task, explicitDelay time.Duration
 	}
 	if c.scheduler.schedule(t, time.Now().Add(delay)) {
 		c.metrics.IncreaseRetries(reason)
+		c.log.Debug(ctx, "retrying asset (attempt=%d/%d, reason=%s, in=%s): %s", t.attempt, c.maxAttempts, reason, delay, errors.Wrap(cause, t.urlContext))
 	} else {
 		// retry heap is full: shed load (the entry stays deduped for now)
 		c.metrics.IncreaseTerminalFailures("retry_queue_full")
@@ -449,14 +469,12 @@ func parseRetryAfter(h string) (time.Duration, bool) {
 	return 0, false
 }
 
-func shouldCompress(gzipEnabled bool, contentType, contentEncoding string, isJS bool) bool {
-	return gzipEnabled && !isJS && contentEncoding == "" && isCompressibleType(contentType)
+func shouldCompress(gzipEnabled bool, contentType, contentEncoding string) bool {
+	return gzipEnabled && contentEncoding == "" && isCompressibleType(contentType)
 }
 
 var extContentTypes = map[string]string{
 	".css":   "text/css",
-	".js":    "text/javascript",
-	".mjs":   "text/javascript",
 	".woff":  "font/woff",
 	".woff2": "font/woff2",
 	".ttf":   "font/ttf",
@@ -489,17 +507,9 @@ func resolveContentType(header, ext string) (contentType, mediaType string) {
 	return contentType, mediaType
 }
 
-func isAllowedContentType(mediaType, ext string, isJS bool) bool {
+func isAllowedContentType(mediaType, ext string) bool {
 	if isGenericType(mediaType) {
-		return !isJS && ext == ".ashx"
-	}
-	if isJS {
-		switch mediaType {
-		case "text/javascript", "application/javascript", "application/x-javascript",
-			"text/x-javascript", "text/ecmascript", "application/ecmascript":
-			return true
-		}
-		return false
+		return ext == ".ashx"
 	}
 	if mediaType == "text/css" {
 		return true
@@ -531,6 +541,17 @@ func gzipBytes(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+var errDeniedHost = stderrors.New("host is in ASSETS_DENY_HOSTS")
+
+func isDenied(host string, deny []string) bool {
+	for _, p := range deny {
+		if assets.MatchesHost(host, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func hostOf(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -544,12 +565,7 @@ func hostOf(rawURL string) string {
 // worker-originated callers (CSS recursion) pass false to avoid deadlocking the pool.
 func (c *cacher) checkTask(newTask *Task, blocking bool) {
 	// check if file was recently uploaded
-	var cachePath string
-	if newTask.isJS {
-		cachePath = assets.GetCachePathForJS(newTask.requestURL)
-	} else {
-		cachePath = c.rewriter.CachePathForAssets(newTask.sessionID, newTask.requestURL)
-	}
+	cachePath := c.rewriter.CachePathForAssets(newTask.sessionID, newTask.requestURL)
 	if !c.timeoutMap.claim(cachePath) {
 		c.metrics.IncreaseTasks(metrics.TaskDedupSkip)
 		return
@@ -568,23 +584,12 @@ func (c *cacher) checkTask(newTask *Task, blocking bool) {
 	}
 }
 
-func (c *cacher) CacheJSFile(sourceURL string) {
-	c.checkTask(&Task{
-		requestURL: sourceURL,
-		sessionID:  0,
-		depth:      0,
-		urlContext: sourceURL,
-		isJS:       true,
-	}, true)
-}
-
 func (c *cacher) CacheURL(sessionID uint64, fullURL string) {
 	c.checkTask(&Task{
 		requestURL: fullURL,
 		sessionID:  sessionID,
 		depth:      MAX_CACHE_DEPTH,
 		urlContext: fullURL,
-		isJS:       false,
 	}, true)
 }
 
