@@ -5812,13 +5812,13 @@ __metadata:
   linkType: hard
 
 "cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.6":
-  version: 7.0.6
-  resolution: "cross-spawn@npm:7.0.6"
+  version: 7.1.2
+  resolution: "cross-spawn@npm:7.1.2"
   dependencies:
     path-key: "npm:^3.1.0"
     shebang-command: "npm:^2.0.0"
     which: "npm:^2.0.1"
-  checksum: 10c1/16d66c65e6e190a063cd75a3a90fd8396a843cb9151e862f28fd952ca4ca6d8821e4d44e0cbd455c20627993ae6c903130928d6c0e6ed2ae88534444f1c16d86
+  checksum: 10c1/73275f827af2665ad4a534ff66225d0d77f8f712fccb9bc177b21ec74f658b43b7181d2dbc80e950287c8a63feedd2af6ee64e9d89bf55143689f24003b3be3f
   languageName: node
   linkType: hard
 
